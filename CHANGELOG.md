@@ -8,6 +8,10 @@ versionnement selon [SemVer](https://semver.org/lang/fr/).
 
 ### Ajouté
 
+- Baselines de survie (`src/models/baselines.py`) : Cox PH (lifelines) et Random
+  Survival Forest (scikit-survival), contrat `fit` / `predict_survival` / `predict_risk`,
+  sauvegarde et chargement joblib (`save_model`, `load_model`).
+
 - Squelette du projet : `src/` (data, models, evaluation), `tests/`, `app/`, `docs/`,
   `notebooks/`, `data/raw|processed/`.
 - Workflow CI (ruff + pytest) sur les PR et pushes vers `main`, `develop`, `release/**`,
