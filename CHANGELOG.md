@@ -12,6 +12,12 @@ versionnement selon [SemVer](https://semver.org/lang/fr/).
   Survival Forest (scikit-survival), contrat `fit` / `predict_survival` / `predict_risk`,
   sauvegarde et chargement joblib (`save_model`, `load_model`).
 
+- Modèles deep (`src/models/deep_models.py`) : DeepSurv (`pycox.models.CoxPH`) et
+  Logistic-Hazard (`pycox.models.LogisticHazard`), contrat commun, early stopping,
+  graines fixées et sauvegarde/chargement `.pt`. DeepHit reste optionnel (bonus).
+  Évaluation holdout sans `TotalCharges` : Logistic-Hazard C-index 0,8535 / IBS 0,0869 ;
+  DeepSurv 0,8407 / 0,0883 (voir `docs/rapport.md`).
+
 - Squelette du projet : `src/` (data, models, evaluation), `tests/`, `app/`, `docs/`,
   `notebooks/`, `data/raw|processed/`.
 - Workflow CI (ruff + pytest) sur les PR et pushes vers `main`, `develop`, `release/**`,
@@ -22,6 +28,12 @@ versionnement selon [SemVer](https://semver.org/lang/fr/).
   4 features — voir `docs/architecture.md`.
 - Templates d'issues (feature, bug) et de pull request ; labels `merge-order-1` à
   `merge-order-4`.
+
+### Modifié
+
+- `encode_features()` retire `TotalCharges` des features : `TotalCharges ≈ tenure ×
+  MonthlyCharges` (corrélation 0,9996) fuit la durée de survie (issue #7). Baselines
+  rejouées sans cette variable : Cox PH 0,848, RSF 0,833.
 
 ## [0.1.0] - 2026-11-16
 
