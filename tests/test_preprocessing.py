@@ -218,6 +218,7 @@ def test_encode_features_numeric_and_stable_columns() -> None:
     )
     assert not enc.isna().any().any()
     assert set(enc["Churn"].unique()) <= {0, 1}
+    assert "TotalCharges" not in enc.columns
 
     expected_columns = (
         "gender_Male",
@@ -252,6 +253,16 @@ def test_encode_features_unknown_category() -> None:
 
     with pytest.raises(ValueError, match="Contract"):
         encode_features(cleaned)
+
+
+def test_encode_features_drops_total_charges_leak() -> None:
+    """TotalCharges ≈ tenure × MonthlyCharges : retirée des features (issue #7)."""
+    cleaned = clean_telco(make_dataset())
+    enc = encode_features(cleaned)
+
+    assert "TotalCharges" in cleaned.columns
+    assert "TotalCharges" not in enc.columns
+    assert "MonthlyCharges" in enc.columns
 
 
 # ---------------------------------------------------------------------------
@@ -345,6 +356,7 @@ def test_split_shapes_and_alignment(split_and_df) -> None:
 
     assert "tenure" not in split.X_train.columns
     assert "Churn" not in split.X_train.columns
+    assert "TotalCharges" not in split.X_train.columns
 
     assert split.X_train.shape[1] == enc.shape[1] - 2
 
