@@ -10,7 +10,7 @@ data/raw/telco-customer-churn.csv        (git-ignoré ; via download_telco() ou 
         │
         ▼  data.loader.load_telco()                  → DataFrame brut (7 043 × 21)
         ▼  data.preprocessing.clean_telco()          → types propres, TotalCharges numérique
-        ▼  data.preprocessing.encode_features()      → 100 % numérique
+        ▼  data.preprocessing.encode_features()      → 100 % numérique, sans TotalCharges
         ▼  data.preprocessing.train_test_split_survival()
         │      → SurvivalSplit(X_train, X_test, duration_train, duration_test,
         │                event_train, event_test)    [split stratifié sur l'événement]
@@ -52,6 +52,12 @@ data/raw/telco-customer-churn.csv        (git-ignoré ; via download_telco() ou 
 Règles : split **stratifié sur l'événement** (`test_size=0.2`, `seed=42`) ; normalisation
 ajustée **sur le train uniquement** (aucune fuite de données vers le test).
 
+> **Décision #7 — `TotalCharges` retiré des features.** `TotalCharges ≈ tenure ×
+> MonthlyCharges` (corrélation 0,9996). Comme `tenure` est la durée cible, cette variable
+> fuit la durée et gonfle artificiellement le C-index. `clean_telco()` continue de la
+> nettoyer et de la valider pour l'EDA, mais `encode_features()` la retire. Baselines
+> rejouées sans elle : **Cox PH 0,848**, **RSF 0,833** (contre 0,892 / 0,897 avec).
+
 ## Contrat des modèles (Features 2 & 3)
 
 Tout modèle (baseline ou deep) expose **exactement** ces trois méthodes :
@@ -76,14 +82,21 @@ Notes d'implémentation :
 - **RSF** : `sksurv.ensemble.RandomSurvivalForest` avec `y` structuré
   `[("event", bool), ("time", float)]`, `random_state` fixé ; interpoler les courbes de
   survie sur la grille `times` ;
-- **DeepSurv** : `pycox.models.CoxPH` (+ `torchtuples.practical.MLPVanilla`) ;
-- **Logistic-Hazard / DeepHit** : temps **discrétisé** (grille sur `duration_train`) ;
-  interpoler sur la grille commune `times` pour respecter le contrat ;
+- **DeepSurv** : `pycox.models.CoxPH` + `torchtuples.practical.MLPVanilla` ; les risques
+  de base (Breslow) sont calculés après l'entraînement pour produire `S(t | x)` ;
+  `predict_risk` renvoie le risque partiel `exp(βᵀx)` ;
+- **Logistic-Hazard** (choix retenu pour le temps discret) : `pycox.models.LogisticHazard`
+  avec `LabTransDiscreteTime(n_time_bins)` ajusté sur `duration_train` ; `predict_survival`
+  interpole la courbe discrète sur la grille commune `times` (marche d'escalier, `S(0)=1`) ;
+  `predict_risk = 1 − S(t*)` à un horizon de référence (quantile 0,75 des durées
+  d'entraînement) ;
+- **DeepHit** : variante optionnelle (bonus) non implémentée ; la classe reste disponible
+  mais lève `NotImplementedError` ;
 - **Graines** : `models.deep_models.set_seed(42)` avant chaque entraînement ; early
-  stopping via les callbacks de torchtuples ;
+  stopping via `torchtuples.callbacks.EarlyStopping` quand `val_data` est fourni ;
 - **Sauvegarde** : dossier `models/` (git-ignoré) — joblib pour les baselines
-  (`save_model`/`load_model`), mécanisme natif pycox pour les modèles deep
-  (méthodes `save`/`load`).
+  (`save_model`/`load_model`), fichier `.pt` unique pour les modèles deep
+  (config + `state_dict` + risques de base/cuts) via les méthodes `save`/`load`.
 
 ## Contrat d'évaluation (Feature 4)
 

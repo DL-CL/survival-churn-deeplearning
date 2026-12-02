@@ -17,7 +17,7 @@ de la **censure** (clients encore actifs à la fin de la période d'observation)
 | Baseline statistique | Cox PH (Cox Proportional Hazards) | lifelines |
 | Baseline non paramétrique | Random Survival Forest | scikit-survival |
 | Deep learning | DeepSurv | pycox (torch) |
-| Deep learning | Logistic-Hazard / DeepHit | pycox (torch) |
+| Deep learning | Logistic-Hazard (DeepHit en bonus) | pycox (torch) |
 
 ## Métriques
 

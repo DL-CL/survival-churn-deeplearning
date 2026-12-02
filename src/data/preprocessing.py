@@ -34,6 +34,11 @@ ID_COLUMN = "customerID"
 #: Colonne dont les chaînes vides deviennent NaN puis numérique.
 TOTAL_CHARGES_COLUMN = "TotalCharges"
 
+#: Colonnes exclues des features car elles fuient la durée de survie.
+#: ``TotalCharges ≈ tenure × MonthlyCharges`` (corrélation 0,9996) : comme
+#: ``tenure`` est la cible de survie, la garder gonfle artificiellement le C-index.
+LEAKY_COLUMNS = (TOTAL_CHARGES_COLUMN,)
+
 #: Colonnes binaires Yes/No -> 1/0.
 YES_NO_COLUMNS = (
     "Partner",
@@ -239,6 +244,11 @@ def encode_features(df: pd.DataFrame) -> pd.DataFrame:
     )
 
     out = df.copy()
+
+    # Décision #7 : retirer les variables qui fuient la durée (TotalCharges).
+    # ``clean_telco`` continue de la nettoyer/valider pour l'EDA, mais elle ne
+    # doit jamais entrer dans les features des modèles.
+    out = out.drop(columns=list(LEAKY_COLUMNS), errors="ignore")
 
     # La cible devient un indicateur numérique 0/1.
     _, event = make_survival_arrays(out)
