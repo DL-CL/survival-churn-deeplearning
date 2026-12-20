@@ -100,14 +100,22 @@ Notes d'implémentation :
 
 ## Contrat d'évaluation (Feature 4)
 
-- `make_time_grid(duration_train, n_points=20)` : instants d'évaluation **communs à tous
-  les modèles** (indispensable pour comparer les `S(t)` et calculer l'IBS) ; rester dans
-  une fenêtre où le risque de censure reste raisonnable ;
-- `concordance_index(risk, duration, event) → float` : discrimination (0.5 = aléatoire) ;
-- `integrated_brier_score(...)` : calibration globale sur la grille (plus bas = mieux) ;
-- `calibration_curve(...)` : DataFrame `risk_pred` / `churn_obs` / `n` par bins de risque ;
-- `evaluate_model` / `compare_models` / `cross_validate_survival` : métriques d'un modèle →
-  tableau comparatif (4 modèles × métriques) → K-fold stratifié sur l'événement.
+- `make_time_grid(duration_train, n_points=20)` : grille régulière entre les
+  quantiles 10 % et 75 % des durées d'entraînement, commune à tous les modèles.
+  Le support temporel est vérifié avant l'évaluation.
+- `concordance_index(risk, duration, event)` : C-index de Harrell ; un score de
+  risque plus élevé correspond à une survie plus courte.
+- `integrated_brier_score(...)` : IBS obtenu avec scikit-survival, pondération
+  IPCW et estimation de la distribution de censure sur le train uniquement.
+  L'IBS mesure la qualité globale des probabilités de survie (plus bas = mieux).
+- `calibration_curve(risk, duration, event, n_bins=10, *, horizon)` : calibration
+  à horizon fixé. `risk` contient les probabilités `1 - S(horizon | x)`.
+  Les groupes sont construits par quantiles, avec gestion des ex aequo.
+  Le risque observé est estimé par `1 - S_KM(horizon)` dans chaque groupe.
+  Le résultat contient `risk_pred`, `churn_obs` et `n`.
+  Un suivi insuffisant entraîne une erreur explicite.
+- `evaluate_model` / `compare_models` / `cross_validate_survival` : métriques
+  d'un modèle, tableau comparatif et validation croisée stratifiée.
 
 ## Répartition feature ↔ fichiers
 
