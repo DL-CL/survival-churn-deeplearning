@@ -439,3 +439,99 @@ def test_split_rejects_invalid_test_size() -> None:
 
     with pytest.raises(ValueError, match="test_size"):
         train_test_split_survival(enc, test_size=1.0)
+
+
+def test_fitted_scaler_single_profile() -> None:
+    from data.preprocessing import FittedFeatureScaler
+
+    train = pd.DataFrame({
+        "charge": [10.0, 20.0, 30.0],
+        "contract": [0, 1, 0],
+    })
+
+    profile = pd.DataFrame({
+        "charge": [40.0],
+        "contract": [1],
+    })
+
+    before = profile.copy(deep=True)
+    fitted = FittedFeatureScaler.fit(train)
+    transformed = fitted.transform(profile)
+
+    assert transformed["charge"].iloc[0] == pytest.approx(
+        (40 - 20) / np.std([10, 20, 30])
+    )
+    assert transformed["contract"].iloc[0] == 1
+    pd.testing.assert_frame_equal(before, profile)
+
+
+def test_fitted_scaler_rejects_different_column_order() -> None:
+    from data.preprocessing import FittedFeatureScaler
+
+    train = pd.DataFrame({
+        "x": [1.0, 2.0, 3.0],
+        "flag": [0, 1, 0],
+    })
+
+    fitted = FittedFeatureScaler.fit(train)
+
+    with pytest.raises(ValueError, match="mêmes colonnes"):
+        fitted.transform(train[["flag", "x"]])
+
+
+def test_fitted_scaler_serialization(tmp_path) -> None:
+    import joblib
+
+    from data.preprocessing import FittedFeatureScaler
+
+    train = pd.DataFrame({
+        "x": [10.0, 20.0, 30.0],
+        "flag": [0, 1, 0],
+    })
+
+    fitted = FittedFeatureScaler.fit(train)
+
+    path = tmp_path / "scaler.joblib"
+    joblib.dump(fitted, path)
+
+    restored = joblib.load(path)
+
+    pd.testing.assert_frame_equal(
+        fitted.transform(train),
+        restored.transform(train),
+    )
+
+
+def test_unscaled_split_matches_original_contract() -> None:
+    from data.preprocessing import FittedFeatureScaler, split_unscaled_survival
+
+    encoded = encode_features(clean_telco(make_dataset(200)))
+
+    unscaled = split_unscaled_survival(encoded)
+    normalized = train_test_split_survival(encoded)
+
+    assert np.array_equal(
+        unscaled.duration_train, normalized.duration_train
+    )
+    assert np.array_equal(
+        unscaled.duration_test, normalized.duration_test
+    )
+    assert np.array_equal(
+        unscaled.event_train, normalized.event_train
+    )
+    assert np.array_equal(
+        unscaled.event_test, normalized.event_test
+    )
+
+    fitted = FittedFeatureScaler.fit(unscaled.X_train)
+
+    pd.testing.assert_frame_equal(
+        fitted.transform(unscaled.X_train),
+        normalized.X_train,
+    )
+    pd.testing.assert_frame_equal(
+        fitted.transform(unscaled.X_test),
+        normalized.X_test,
+    )
+
+    assert "MonthlyCharges" in fitted.continuous_columns

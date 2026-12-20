@@ -304,67 +304,87 @@ def encode_features(df: pd.DataFrame) -> pd.DataFrame:
     return out.astype({col: float for col in features})
 
 
+def _validate_numeric_features(data: pd.DataFrame) -> None:
+    """Vérifie la validité d'une matrice de features."""
+    if not isinstance(data, pd.DataFrame) or data.empty:
+        raise ValueError("Les features doivent former un DataFrame non vide.")
+
+    if data.columns.has_duplicates:
+        raise ValueError("Les noms des colonnes doivent être uniques.")
+
+    if not all(pd.api.types.is_numeric_dtype(dtype) for dtype in data.dtypes):
+        raise ValueError("Les features doivent être numériques.")
+
+    if data.isna().any().any():
+        raise ValueError("Les features contiennent des valeurs manquantes.")
+
+    if not np.isfinite(data.to_numpy(dtype=float)).all():
+        raise ValueError("Les features contiennent des valeurs infinies.")
+
+
+@dataclass(frozen=True)
+class FittedFeatureScaler:
+    """Normaliseur ajusté sur le train, réutilisable pour l'inférence."""
+
+    feature_names: tuple[str, ...]
+    continuous_columns: tuple[str, ...]
+    scaler: StandardScaler | None
+
+    @classmethod
+    def fit(cls, train: pd.DataFrame) -> FittedFeatureScaler:
+        """Apprend uniquement à partir des features d'entraînement."""
+        _validate_numeric_features(train)
+
+        continuous = tuple(
+            col for col in train.columns
+            if train[col].nunique(dropna=True) > 2
+        )
+
+        scaler = None
+
+        if continuous:
+            scaler = StandardScaler().fit(train[list(continuous)])
+
+        return cls(
+            feature_names=tuple(train.columns),
+            continuous_columns=continuous,
+            scaler=scaler,
+        )
+
+    def transform(self, data: pd.DataFrame) -> pd.DataFrame:
+        """Applique le normaliseur sans modifier les données d'origine."""
+        _validate_numeric_features(data)
+
+        if tuple(data.columns) != self.feature_names:
+            raise ValueError(
+                "Les features doivent avoir les mêmes colonnes "
+                "dans le même ordre que le train."
+            )
+
+        result = data.copy()
+
+        if self.scaler is not None:
+            columns = list(self.continuous_columns)
+            result[columns] = self.scaler.transform(data[columns])
+
+        return result
+
+
 def scale_features(
     train: pd.DataFrame,
     test: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Standardise les variables continues en ajustant sur le train uniquement."""
-
-    if list(train.columns) != list(test.columns):
-        raise ValueError(
-            "train et test doivent avoir les mêmes colonnes "
-            "dans le même ordre."
-        )
-
-    for name, data in [("train", train), ("test", test)]:
-        if not all(
-            pd.api.types.is_numeric_dtype(dtype)
-            for dtype in data.dtypes
-        ):
-            raise ValueError(
-                f"Les features {name} doivent être numériques."
-            )
-
-        if data.isna().any().any():
-            raise ValueError(
-                f"Les features {name} contiennent des valeurs manquantes."
-            )
-
-        if not np.isfinite(data.to_numpy(dtype=float)).all():
-            raise ValueError(
-                f"Les features {name} contiennent des valeurs infinies."
-            )
-
-    train_out = train.copy()
-    test_out = test.copy()
-
-    # Les indicateurs binaires restent en 0/1.
-    continuous = [
-        col for col in train.columns
-        if train[col].nunique(dropna=True) > 2
-    ]
-
-    if continuous:
-        scaler = StandardScaler()
-        scaler.fit(train[continuous])
-
-        train_out[continuous] = scaler.transform(
-            train[continuous]
-        )
-
-        test_out[continuous] = scaler.transform(
-            test[continuous]
-        )
-
-    return train_out, test_out
+    """Standardise les variables continues sur le train uniquement."""
+    fitted = FittedFeatureScaler.fit(train)
+    return fitted.transform(train), fitted.transform(test)
 
 
-def train_test_split_survival(
+def split_unscaled_survival(
     df: pd.DataFrame,
     test_size: float = TEST_SIZE,
     seed: int = RANDOM_SEED,
 ) -> SurvivalSplit:
-    """Effectue un découpage stratifié et renvoie un SurvivalSplit."""
+    """Effectue un découpage stratifié sans normaliser les features."""
 
     if not 0 < test_size < 1:
         raise ValueError("test_size doit être compris entre 0 et 1.")
@@ -414,10 +434,8 @@ def train_test_split_survival(
         )
     )
 
-    X_train, X_test = scale_features(
-        X_train.reset_index(drop=True),
-        X_test.reset_index(drop=True),
-    )
+    X_train = X_train.reset_index(drop=True)
+    X_test = X_test.reset_index(drop=True)
 
     return SurvivalSplit(
         X_train=X_train,
@@ -427,6 +445,22 @@ def train_test_split_survival(
         event_train=np.asarray(e_train, dtype=int),
         event_test=np.asarray(e_test, dtype=int),
     )
+
+
+def train_test_split_survival(
+    df: pd.DataFrame,
+    test_size: float = TEST_SIZE,
+    seed: int = RANDOM_SEED,
+) -> SurvivalSplit:
+    """Conserve le contrat historique : split stratifié puis normalisation."""
+    split = split_unscaled_survival(df, test_size=test_size, seed=seed)
+
+    split.X_train, split.X_test = scale_features(
+        split.X_train,
+        split.X_test,
+    )
+
+    return split
 
 
 def _require_columns(
