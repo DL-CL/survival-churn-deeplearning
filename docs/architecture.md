@@ -58,6 +58,18 @@ ajustée **sur le train uniquement** (aucune fuite de données vers le test).
 > nettoyer et de la valider pour l'EDA, mais `encode_features()` la retire. Baselines
 > rejouées sans elle : **Cox PH 0,848**, **RSF 0,833** (contre 0,892 / 0,897 avec).
 
+### Prétraitement réutilisable (Feature 4)
+
+- `split_unscaled_survival()` : conserve le découpage stratifié historique,
+  avant normalisation des features.
+- `FittedFeatureScaler.fit(train)` apprend la normalisation sur le train.
+  `transform(data)` réutilise les paramètres appris et conserve les colonnes.
+- `train_test_split_survival()` conserve sa signature et son comportement
+  historique : découpage suivi d'une normalisation ajustée sur le train.
+- Le normaliseur associé à chaque modèle est sauvegardé pour l'inférence.
+  L'encodage reste commun, mais les paramètres de normalisation peuvent
+  différer entre les baselines et les modèles deep.
+
 ## Contrat des modèles (Features 2 & 3)
 
 Tout modèle (baseline ou deep) expose **exactement** ces trois méthodes :
@@ -114,8 +126,22 @@ Notes d'implémentation :
   Le risque observé est estimé par `1 - S_KM(horizon)` dans chaque groupe.
   Le résultat contient `risk_pred`, `churn_obs` et `n`.
   Un suivi insuffisant entraîne une erreur explicite.
-- `evaluate_model` / `compare_models` / `cross_validate_survival` : métriques
-  d'un modèle, tableau comparatif et validation croisée stratifiée.
+- `evaluate_model(..., *, duration_train, event_train, calibration_horizon=24.0)` :
+  évaluation d'un modèle ajusté. Retour : `c_index`, `ibs`, `calibration_mae`
+  (écart absolu pondéré par les effectifs des groupes) et `c_index_at_horizon`.
+  Les deux paramètres de survie du train sont nécessaires à l'IPCW.
+- `compare_models(results)` : tableau comparatif trié par C-index décroissant.
+- `fit_model(..., *, validation_fraction=0.0, seed=42)` : entraîne un modèle
+  sur des features non normalisées et retourne son normaliseur ajusté.
+  Si une validation interne est demandée, elle est extraite avant normalisation.
+- `cross_validate_survival(..., n_splits=5, seed=42, *, validation_fraction=0.0,
+  calibration_horizon=24.0, n_points=20)` : CV sur le train non normalisé du
+  holdout, avec un nouveau modèle et un nouveau normaliseur par fold.
+  Chaque fold comporte une grille commune aux modèles ; l'IPCW utilise la
+  référence d'entraînement complète du fold.
+  Chaque modèle deep utilise 15 % de validation interne pour l'early stopping.
+  Le meilleur modèle est sélectionné selon l'IBS moyen en CV, jamais selon
+  ses performances sur le test final.
 
 ## Répartition feature ↔ fichiers
 
