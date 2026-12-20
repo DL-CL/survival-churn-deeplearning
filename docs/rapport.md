@@ -1060,6 +1060,89 @@ python -m pip check
 Au cours de la validation locale de la Feature 4, les 251 tests
 du projet ont réussi.
 
+### 9.5. Audit de reproductibilité dans un environnement vierge
+
+Un audit complémentaire a été réalisé à partir d'un nouveau clone
+local du dépôt Git, au commit `e421690`, afin de vérifier que les
+résultats expérimentaux pouvaient être reproduits à partir des
+fichiers versionnés.
+
+Un environnement virtuel Python indépendant a été créé et les
+dépendances ont été installées à partir de `requirements.txt`.
+Le clone ne contenait initialement ni données brutes, ni modèles
+entraînés, ni fichiers de résultats du répertoire `models/`.
+Les figures scientifiques versionnées ont servi de référence
+pour la vérification graphique.
+
+#### Vérification du protocole expérimental
+
+Les opérations suivantes ont été réalisées successivement :
+
+- installation et vérification des dépendances ;
+- exécution des 251 tests automatisés avec succès ;
+- téléchargement du jeu de données et vérification de son
+  empreinte SHA-256 ;
+- reproduction du découpage en 5 634 observations d'entraînement
+  et 1 409 observations de test ;
+- réexécution des 20 entraînements de validation croisée
+  correspondant aux quatre modèles et aux cinq plis ;
+- réentraînement final des quatre modèles ;
+- régénération des modèles sauvegardés et de leurs normaliseurs ;
+- régénération des quatre figures scientifiques ;
+- vérification de l'application Streamlit avec les modèles
+  nouvellement entraînés.
+
+#### Comparaison numérique des résultats
+
+Les résultats numériques ont été comparés à ceux de l'expérience
+de référence après alignement des observations et des modèles.
+
+La comparaison utilise `numpy.testing.assert_allclose` avec une
+tolérance relative de `1e-10` et une tolérance absolue de `1e-12`.
+
+| Résultats comparés | Écart absolu maximal |
+|---|---:|
+| Scores des 20 évaluations en validation croisée | 2,43 × 10⁻¹⁷ |
+| Synthèse de la validation croisée | 1,73 × 10⁻¹⁸ |
+| Métriques finales sur le jeu de test | 0 |
+| Courbes moyennes de survie | 2,22 × 10⁻¹⁶ |
+| Résultats de calibration | 1,39 × 10⁻¹⁷ |
+
+Tous les écarts observés respectent les tolérances définies.
+Les différences résiduelles sont compatibles avec les effets
+d'arrondi des calculs en virgule flottante.
+
+DeepSurv a de nouveau été sélectionné avec un IBS moyen de
+0,085671 en validation croisée. Les métriques finales sur le jeu
+de test ont été reproduites sans écart numérique observé.
+
+#### Vérification des figures et de l'application
+
+Les quatre figures scientifiques ont été régénérées sans
+différence détectée par Git par rapport aux fichiers versionnés.
+
+L'application Streamlit a également été exécutée avec les quatre
+modèles réentraînés et leurs normaliseurs. Les prédictions du
+profil par défaut et le tableau comparatif ont été reproduits
+avec succès.
+
+#### Portée et limites de l'audit
+
+Cet audit confirme la reproductibilité numérique locale du
+protocole expérimental dans les conditions évaluées.
+
+Les deux expériences ont été réalisées sur la même machine,
+avec le même système d'exploitation, la même version de Python
+et les mêmes versions des principales bibliothèques.
+
+La reproductibilité sur d'autres architectures matérielles,
+systèmes d'exploitation ou versions de dépendances reste
+à évaluer.
+
+Cette vérification ne constitue pas non plus une validation
+externe des performances prédictives sur une nouvelle population
+de clients.
+
 ---
 
 ## 10. Limites et perspectives
