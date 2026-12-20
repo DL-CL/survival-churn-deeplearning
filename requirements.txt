@@ -18,6 +18,7 @@ torchtuples>=0.2.2
 matplotlib>=3.7
 seaborn>=0.12
 streamlit>=1.30
+altair>=5.0,<7
 
 # ---- Utilitaires ----
 joblib>=1.3

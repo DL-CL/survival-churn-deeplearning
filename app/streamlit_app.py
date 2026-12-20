@@ -6,11 +6,11 @@ import json
 import sys
 from pathlib import Path
 
+import altair as alt
 import joblib
 import numpy as np
 import pandas as pd
 import streamlit as st
-from matplotlib.figure import Figure
 
 ROOT = Path(__file__).resolve().parents[1]
 ARTIFACTS_DIR = ROOT / "models"
@@ -276,151 +276,255 @@ def percent(value: float) -> str:
 
 
 def render_survival_curve(profile: dict[str, object]) -> None:
-    """Affiche les indicateurs et la courbe personnalisée."""
+    """Compare les prédictions des quatre modèles pour un même profil."""
     bundle = load_artifacts()
     manifest = bundle["manifest"]
+    models = manifest["models"]
+    names = list(models)
 
-    names = list(manifest["models"])
+    maximum = int(manifest["validated_time_max"])
+    default_horizon = int(manifest["calibration_horizon"])
 
-    name = st.selectbox(
-        "Modèle de prédiction",
+    left, right = st.columns([2, 1])
+
+    selected = left.selectbox(
+        "Modèle principal",
         names,
         index=names.index(manifest["winner"]),
-        format_func=lambda key: manifest["models"][key]["label"],
+        format_func=lambda key: models[key]["label"],
+    )
+
+    horizon = right.slider(
+        "Horizon de prédiction (mois)",
+        min_value=2,
+        max_value=maximum,
+        value=default_horizon,
+    )
+
+    compare = st.checkbox(
+        "Comparer les quatre modèles",
+        value=True,
     )
 
     st.caption(
-        "Le modèle proposé par défaut possède le plus faible IBS "
-        "moyen en validation croisée à cinq folds."
+        "DeepSurv a été sélectionné selon le plus faible IBS moyen "
+        "en validation croisée à cinq folds."
+        if manifest["winner"] == "deepsurv"
+        else "Modèle par défaut sélectionné par validation croisée."
     )
-
-    model, scaler = bundle[name]
 
     encoded = encode_profile(profile, manifest["features"])
-    X = scaler.transform(encoded)
 
-    horizon = manifest["calibration_horizon"]
-    maximum = manifest["validated_time_max"]
+    curves = []
+    rows = []
 
-    times, survival, median = predict_curve(
-        model, X, horizon, maximum
-    )
+    for key in names:
+        model, scaler = bundle[key]
 
-    retention = float(survival[np.searchsorted(times, horizon)])
-    churn = 1.0 - retention
+        X = scaler.transform(encoded)
+
+        times, survival, median = predict_curve(
+            model,
+            X,
+            horizon,
+            maximum,
+        )
+
+        label = models[key]["label"]
+
+        retention = float(
+            survival[np.searchsorted(times, horizon)]
+        )
+
+        rows.append({
+            "Modèle": label,
+            "Résiliation": percent(1.0 - retention),
+            "Maintien": percent(retention),
+            "Médiane": (
+                "Non atteinte" if median is None
+                else f"{median:g} mois"
+            ),
+        })
+
+        curves.append(pd.DataFrame({
+            "mois": times,
+            "maintien": survival,
+            "risque": 1.0 - survival,
+            "modele": label,
+        }))
+
+    row = rows[names.index(selected)]
 
     st.divider()
 
-    left, center, right = st.columns(3)
+    a, b, c = st.columns(3)
 
-    left.metric(
-        f"Risque de résiliation à {horizon:g} mois",
-        percent(churn),
+    a.metric(
+        f"Résiliation à {horizon} mois",
+        row["Résiliation"],
     )
 
-    center.metric(
-        f"Maintien à {horizon:g} mois",
-        percent(retention),
+    b.metric(
+        f"Maintien à {horizon} mois",
+        row["Maintien"],
     )
 
-    right.metric(
+    c.metric(
         "Durée médiane estimée",
-        "Non atteinte" if median is None else f"{median:g} mois",
+        row["Médiane"],
     )
 
-    st.subheader("Courbe de survie personnalisée")
+    st.subheader(f"Courbe de survie — {row['Modèle']}")
 
-    fig = Figure(figsize=(10, 4.8), layout="constrained")
-    ax = fig.subplots()
+    data = pd.concat(curves, ignore_index=True)
 
-    ax.step(
-        times,
-        100 * survival,
-        where="post",
-        color="#087970",
-        linewidth=2.7,
-        label="Probabilité de maintien",
+    visible = (
+        data if compare
+        else data[data.modele == row["Modèle"]]
     )
 
-    ax.fill_between(
-        times,
-        100 * survival,
-        step="post",
-        color="#0C9288",
-        alpha=0.10,
+    labels = [item["Modèle"] for item in rows]
+    colors = ["#2563EB", "#B45309", "#008270", "#9333EA"]
+
+    if not compare:
+        colors = [colors[names.index(selected)]]
+        labels = [row["Modèle"]]
+
+    base = alt.Chart(visible).encode(
+        x=alt.X(
+            "mois:Q",
+            title="Mois depuis la souscription",
+            scale=alt.Scale(domain=[0, maximum]),
+        ),
+        y=alt.Y(
+            "maintien:Q",
+            title="Probabilité de maintien",
+            axis=alt.Axis(format=".0%"),
+            scale=alt.Scale(domain=[0, 1]),
+        ),
+        color=alt.Color(
+            "modele:N",
+            legend=alt.Legend(
+                title=None,
+                orient="bottom",
+            ),
+            scale=alt.Scale(
+                domain=labels,
+                range=colors,
+            ),
+        ),
     )
 
-    ax.axhline(
-        50,
-        color="#64748B",
-        linestyle="--",
-        linewidth=1.2,
-        label="Seuil médian",
+    lines = base.mark_line(
+        interpolate="step-after",
+    ).encode(
+        strokeWidth=alt.condition(
+            alt.datum.modele == row["Modèle"],
+            alt.value(4),
+            alt.value(2),
+        )
     )
 
-    ax.axvline(
-        horizon,
-        color="#D97706",
-        linestyle=":",
-        linewidth=1.6,
-        label=f"Horizon de {horizon:g} mois",
+    points = base.mark_circle(size=90).encode(
+        opacity=alt.condition(
+            alt.datum.mois == horizon,
+            alt.value(1),
+            alt.value(0.01),
+        ),
+        tooltip=[
+            alt.Tooltip("modele:N", title="Modèle"),
+            alt.Tooltip("mois:Q", title="Mois"),
+            alt.Tooltip(
+                "maintien:Q",
+                title="Maintien",
+                format=".2%",
+            ),
+            alt.Tooltip(
+                "risque:Q",
+                title="Résiliation",
+                format=".2%",
+            ),
+        ],
     )
 
-    ax.scatter(
-        [horizon],
-        [100 * retention],
-        color="#D97706",
-        s=65,
-        zorder=4,
+    rule = alt.Chart(
+        pd.DataFrame({"x": [horizon], "y": [0.5]})
+    ).mark_rule(
+        color="#8291A5",
+        strokeDash=[5, 4],
     )
 
-    ax.set(
-        xlim=(0, maximum),
-        ylim=(0, 103),
-        xlabel="Mois depuis la souscription",
-        ylabel="Probabilité de maintien (%)",
+    chart = (
+        rule.encode(x="x:Q")
+        + rule.encode(y="y:Q")
+        + lines
+        + points
+    ).properties(
+        height=350,
+    ).configure_view(
+        stroke=None,
     )
 
-    ax.set_xticks(
-        np.unique(np.r_[np.arange(0, maximum - 2, 6), horizon, maximum])
+    st.altair_chart(chart, use_container_width=True)
+
+    st.caption(
+        "Survolez les courbes pour explorer les prédictions. "
+        "La ligne horizontale représente le seuil médian de 50 %."
     )
 
-    ax.set_yticks(np.arange(0, 101, 20))
-    ax.grid(axis="y", alpha=0.20)
-    ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(loc="lower left", frameon=False)
-
-    st.pyplot(fig)
-
-    if median is None:
+    if row["Médiane"] == "Non atteinte":
         st.info(
-            f"La probabilité de maintien reste supérieure à 50 % "
-            f"jusqu'à {maximum:g} mois. La médiane n'est pas atteinte."
+            f"Pour {row['Modèle']}, la probabilité de maintien reste "
+            f"supérieure à 50 % jusqu'à {maximum} mois."
         )
     else:
         st.info(
-            f"Le premier mois où la probabilité de maintien atteint "
-            f"50 % ou moins est le mois {median:g}."
+            f"Pour {row['Modèle']}, la durée médiane estimée "
+            f"est de {row['Médiane']}."
         )
+
+    if compare:
+        st.subheader(
+            f"Comparaison des modèles à {horizon} mois"
+        )
+
+        st.dataframe(
+            pd.DataFrame(rows),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+    st.download_button(
+        label="Exporter les quatre courbes (CSV)",
+        data=data.to_csv(index=False).encode("utf-8-sig"),
+        file_name="survie_profil.csv",
+        mime="text/csv",
+    )
 
     with st.expander("Comprendre les résultats"):
         st.markdown(
             """
-            **Risque de résiliation** — probabilité estimée de résilier
-            avant ou à l'horizon indiqué.
-
             **Maintien** — probabilité estimée de conserver son abonnement
-            au-delà de cet horizon.
+            au-delà de l'horizon sélectionné.
 
-            **Durée médiane** — premier mois de la grille où la fonction
-            de survie atteint 50 % ou moins.
+            **Résiliation** — probabilité cumulée de résiliation
+            avant ou à cet horizon.
+
+            **Médiane** — premier mois où la probabilité de maintien
+            atteint 50 % ou moins.
+
+            **Comparaison** — les quatre modèles utilisent les mêmes
+            caractéristiques client et leurs normaliseurs respectifs.
+
+            **Limite** — les résultats illustrent des associations
+            prédictives et ne démontrent pas de relation causale.
             """
         )
 
     st.caption(
-        "Estimation exploratoire fondée sur le dataset Telco Customer Churn. "
         "Les durées sont mesurées depuis la souscription. "
-        "Elles ne représentent pas la durée restante d'un abonnement en cours."
+        "Elles ne représentent pas la durée restante "
+        "d'un abonnement déjà en cours."
     )
 
 
