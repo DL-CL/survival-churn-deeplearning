@@ -465,7 +465,7 @@ def render_survival_curve(profile: dict[str, object]) -> None:
         stroke=None,
     )
 
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
     st.caption(
         "Survolez les courbes pour explorer les prédictions. "
@@ -491,7 +491,7 @@ def render_survival_curve(profile: dict[str, object]) -> None:
         st.dataframe(
             pd.DataFrame(rows),
             hide_index=True,
-            use_container_width=True,
+            width="stretch",
         )
 
     st.download_button(
